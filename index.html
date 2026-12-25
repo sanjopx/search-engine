@@ -19,6 +19,7 @@ header{display:flex;align-items:center;justify-content:space-between;gap:1rem;pa
 #now{color:var(--soft);font-variant-numeric:tabular-nums}#now b{color:var(--ink);font-weight:650}
 .server{display:inline-flex;align-items:center;gap:.55rem;min-height:46px;padding:.4rem 1.1rem;border:1px solid var(--main);border-radius:10px;font-weight:650;text-decoration:none;background:#0f3056;transition:background .2s,color .2s,box-shadow .2s}
 .server:hover{background:var(--main);color:#04233d;box-shadow:0 0 22px #5cc8ff66}
+.server::after{content:"";width:10px;height:10px;border-radius:50%;background:#8ea6bf}.server.on::after{background:#4fe3b0;box-shadow:0 0 10px #4fe3b0}#go::after{display:none}.server.busy{opacity:.6;cursor:progress}
 .server svg{width:21px;height:21px;fill:none;stroke:currentColor;stroke-width:1.9;stroke-linejoin:round}
 main{flex:1;width:min(100% - 2rem,58rem);margin:0 auto;display:flex;flex-direction:column;align-items:center}
 .name{position:relative;width:100%;max-width:46rem}
@@ -76,14 +77,27 @@ nav b{display:block;font-size:1.12rem}nav small{color:var(--soft);font-size:.93r
     <a href="https://www.icai.org/" target="_blank" rel="noopener"><b>ICAI</b><small>Institute of Chartered Accountants</small></a>
   </nav>
 </main>
-<dialog id="msg" aria-labelledby="msgHead"><h2 id="msgHead">Opens on the home Wi-Fi only</h2><p>This server is private. It answers only when this device is on the same home Wi-Fi.</p><div><a class="server" id="go" href="http://192.168.18.10:8091">Open it</a><button id="stay">Stay here</button></div></dialog>
+<dialog id="msg" aria-labelledby="msgHead"><h2 id="msgHead">The server is not connected</h2><p>The server phone may be switched off or without internet. If this device is on the home Wi-Fi, you can try to open it directly.</p><div><a class="server" id="go" href="http://192.168.18.10:8091">Open on home Wi-Fi</a><button id="stay">Stay here</button></div></dialog>
 <script>
-// When the server gets its internet address, put it between the quotes, for example "https://home.example.com".
-const INTERNET_ADDRESS = "";
+// The server's phone fills in the next line. It holds no secret: only where to look for the current address, and the public key that proves the phone wrote it.
+const LINK = {"topic":"link-cac35aa8d04d05af165b0f0e","key":{"kty":"EC","crv":"P-256","x":"6rraN3XAIAVj81iOkkFO_GRCvML-wH9NK_UFsQxVPIo","y":"PIrHlBv9CdagTrdwAD55XLfdPiQVl_TITMdRqtU4GUw"}};
 
 const $ = (id) => document.getElementById(id), calm = matchMedia("(prefers-reduced-motion: reduce)");
-if (INTERNET_ADDRESS) $("server").href = INTERNET_ADDRESS;
-else $("server").onclick = (e) => { e.preventDefault(); $("msg").showModal(); };
+const bytes = (t) => Uint8Array.from(atob(t.replace(/-/g, "+").replace(/_/g, "/")), (c) => c.charCodeAt(0));
+async function findServer() { // -> the newest address that the phone really signed, or ""
+  if (!LINK || !crypto.subtle) return "";
+  const key = await crypto.subtle.importKey("jwk", LINK.key, { name: "ECDSA", namedCurve: "P-256" }, false, ["verify"]);
+  const r = await fetch((window.NTFY || "https://ntfy.sh") + "/" + LINK.topic + "/json?poll=1&since=3h", { signal: AbortSignal.timeout(12000) }); let best = { t: 0, u: "" };
+  for (const line of (await r.text()).split("\n")) try {
+    const { u, t, s } = JSON.parse(JSON.parse(line).message); if (!/^https:\/\/[a-z0-9-]+\.trycloudflare\.com$/.test(u) || !(t > best.t) || t > Date.now() + 6e5 || Date.now() - t > 3 * 36e5) continue;
+    if (await crypto.subtle.verify({ name: "ECDSA", hash: "SHA-256" }, key, bytes(s), new TextEncoder().encode(u + "|" + t))) best = { t, u };
+  } catch { /* not a message from the phone */ }
+  return best.u;
+}
+let looking = null;
+const look = () => looking ||= findServer().catch(() => "").then((u) => { $("server").classList.toggle("on", !!u); $("server").title = u ? "The server is online" : "The server is not connected"; setTimeout(() => { looking = null; }, 60000); return u; });
+look();
+$("server").onclick = async (e) => { e.preventDefault(); $("server").classList.add("busy"); const u = await look(); $("server").classList.remove("busy"); if (u) location.href = u; else { looking = null; $("msg").showModal(); } };
 $("stay").onclick = () => $("msg").close();
 
 const PLACES = { web: ["Search Google", "https://www.google.com/search?q="], images: ["Search Google Images", "https://www.google.com/search?udm=2&q="], youtube: ["Search YouTube", "https://www.youtube.com/results?search_query="], maps: ["Search Google Maps", "https://www.google.com/maps/search/?api=1&query="] };
